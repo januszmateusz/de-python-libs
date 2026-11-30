@@ -118,7 +118,9 @@ def test_flight_record_strict_mode_rejects_csv_text() -> None:
 
 
 def test_flight_record_gate_defaults_to_none_when_missing() -> None:
-    record = FlightRecord.model_validate(valid_row())  # valid_row() nie ma klucza "gate"
+    record = FlightRecord.model_validate(
+        valid_row()
+    )  # valid_row() nie ma klucza "gate"
 
     assert record.gate is None
 
@@ -130,6 +132,7 @@ def test_flight_record_keeps_empty_csv_cell_as_empty_string() -> None:
     record = FlightRecord.model_validate(row)
 
     assert record.gate == ""
+
 
 #   delay_minutes "-121"            -> greater_than_equal
 #   origin "waw"                    -> string_pattern_mismatch
@@ -147,7 +150,9 @@ def test_flight_record_keeps_empty_csv_cell_as_empty_string() -> None:
         pytest.param("destination", "123", id="numeric_airport_code"),
     ],
 )
-def test_flight_record_rejects_business_rule_violations(field: str, raw_value: object) -> None:
+def test_flight_record_rejects_business_rule_violations(
+    field: str, raw_value: object
+) -> None:
     row = valid_row()
     row[field] = raw_value
 
