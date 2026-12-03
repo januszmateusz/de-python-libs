@@ -39,9 +39,7 @@ def test_read_flight_records_rejects_file_without_required_column(
         header="flight_number,origin,destination,status,delay_minutes",  # brak scheduled_departure
     )
 
-    with pytest.raises(
-        FlightFileStructureError, match="scheduled_departure"
-    ):
+    with pytest.raises(FlightFileStructureError, match="scheduled_departure"):
         read_flight_records(path)
 
 
