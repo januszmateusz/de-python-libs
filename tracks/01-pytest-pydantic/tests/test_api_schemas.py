@@ -212,3 +212,32 @@ def test_departures_response_survives_json_round_trip() -> None:
     restored = DeparturesResponse.model_validate_json(serialized)
 
     assert restored == original
+
+
+def test_departure_is_immutable() -> None:
+    departure = parse_first_departure(CAMEL_RESPONSE)
+
+    with pytest.raises(ValidationError) as exc_info:
+        departure.delay_minutes = 999  # type: ignore[misc]
+
+    assert len(exc_info.value.errors()) == 1
+    assert exc_info.value.errors()[0]["type"] == "frozen_instance"
+
+
+def test_model_copy_update_skips_validation() -> None:
+    """Demonstracja pułapki: model_copy(update=...) nie waliduje wartości."""
+    departure = parse_first_departure(CAMEL_RESPONSE)
+
+    broken_copy = departure.model_copy(update={"delay_minutes": "abc"})
+
+    assert broken_copy.delay_minutes == "abc"  # type: ignore[comparison-overlap]
+
+
+def test_departures_response_ignores_unknown_fields_from_provider() -> None:
+    with_extra = CAMEL_RESPONSE.replace(
+        '"delayMinutes": 10', '"delayMinutes": 10, "aircraftType": "A320"'
+    )
+
+    response = DeparturesResponse.model_validate_json(with_extra)
+
+    assert "aircraftType" not in response.departures[0].model_dump()

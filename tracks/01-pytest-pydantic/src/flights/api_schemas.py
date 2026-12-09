@@ -3,10 +3,14 @@ from pydantic.alias_generators import to_camel
 
 
 class ApiModel(BaseModel):
-    """Baza modeli API: pola w JSON w camelCase, w kodzie w snake_case."""
+    """Baza modeli API: camelCase w JSON, snake_case w kodzie, rekordy niemodyfikowalne."""
 
-    model_config = ConfigDict(alias_generator=to_camel, validate_by_name=True)
-    # jeśli Twoja wersja nie zna validate_by_name: populate_by_name=True
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        validate_by_name=True,
+        frozen=True,
+        extra="ignore",  # świadoma decyzja: dostawca może dodawać pola
+    )
 
 
 class Airport(ApiModel):

@@ -1,9 +1,11 @@
 import time
 from collections.abc import Callable
 from datetime import date
-from typing import Any
 
 import httpx
+from pydantic import ValidationError
+
+from flights.api_schemas import Departure, DeparturesResponse
 
 DEFAULT_BASE_URL = "https://api.flights.example.com"
 DEPARTURES_PATH = "/v1/departures"
@@ -31,8 +33,8 @@ def fetch_departures(
     *,
     max_attempts: int = 3,
     sleep: Callable[[float], None] = time.sleep,
-) -> list[dict[str, Any]]:
-    """Pobiera odloty z lotniska w danym dniu. Ponawia przy błędach 5xx i timeoutach."""
+) -> list[Departure]:
+    """Pobiera odloty z lotniska w danym dniu. Ponawia przy błędach 5xx i błędach sieci."""
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
 
@@ -45,8 +47,11 @@ def fetch_departures(
             f"API rejected departures request for {airport} on {day}: "
             f"HTTP {response.status_code}"
         )
-    payload = response.json()
-    return list(payload["departures"])
+    try:
+        parsed = DeparturesResponse.model_validate_json(response.content)
+    except ValidationError as exc:
+        raise FlightApiError(f"Unexpected payload for {airport} on {day}") from exc
+    return list(parsed.departures)
 
 
 def _get_with_retries(

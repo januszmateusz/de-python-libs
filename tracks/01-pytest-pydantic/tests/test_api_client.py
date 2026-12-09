@@ -2,6 +2,7 @@ from datetime import date
 from typing import Any
 
 import httpx
+from pydantic import ValidationError
 import pytest
 import respx
 
@@ -15,30 +16,44 @@ from flights.api_client import (
 HOST = "api.flights.example.com"
 DAY = date(2026, 11, 14)
 
-SAMPLE_DEPARTURES: list[dict[str, Any]] = [
-    {"flight_number": "LO123", "destination": "KRK", "delay_minutes": 10},
-    {"flight_number": "LO456", "destination": "GDN", "delay_minutes": 0},
-]
+SAMPLE_PAYLOAD: dict[str, Any] = {
+    "airport": {"iata": "WAW", "city": "Warsaw"},
+    "departures": [
+        {
+            "flightNumber": "LO123",
+            "destination": {"iata": "KRK", "city": "Krakow"},
+            "scheduledDeparture": "2026-12-03T10:30:00Z",
+            "delayMinutes": 10,
+        },
+        {
+            "flightNumber": "LO456",
+            "destination": {"iata": "GDN", "city": "Gdansk"},
+            "scheduledDeparture": "2026-12-03T11:00:00Z",
+            "delayMinutes": 0,
+        },
+    ],
+}
+EMPTY_PAYLOAD: dict[str, Any] = {"airport": {"iata": "WAW", "city": "Warsaw"}, "departures": []}
 
 
 def test_fetch_departures_returns_departures_from_response(
     respx_mock: respx.MockRouter,
 ) -> None:
     respx_mock.get(host=HOST, path=DEPARTURES_PATH).mock(
-        return_value=httpx.Response(200, json={"departures": SAMPLE_DEPARTURES})
+        return_value=httpx.Response(200, json=SAMPLE_PAYLOAD)
     )
     client = make_client(token="test-token")
 
     result = fetch_departures(client, "WAW", DAY)
 
-    assert result == SAMPLE_DEPARTURES
+    assert [d.flight_number for d in result] == ["LO123", "LO456"]
 
 
 def test_fetch_departures_sends_airport_date_and_token(
     respx_mock: respx.MockRouter,
 ) -> None:
     route = respx_mock.get(host=HOST, path=DEPARTURES_PATH).mock(
-        return_value=httpx.Response(200, json={"departures": []})
+        return_value=httpx.Response(200, json=EMPTY_PAYLOAD)
     )
     client = make_client(token="test-token")
 
@@ -58,7 +73,7 @@ def test_fetch_departures_retries_after_server_error(
     route = respx_mock.get(host=HOST, path=DEPARTURES_PATH).mock(
         side_effect=[
             httpx.Response(503),
-            httpx.Response(200, json={"departures": SAMPLE_DEPARTURES}),
+            httpx.Response(200, json=SAMPLE_PAYLOAD),
         ]
     )
     client = make_client(token="test-token")
@@ -66,7 +81,7 @@ def test_fetch_departures_retries_after_server_error(
 
     result = fetch_departures(client, "WAW", DAY, sleep=sleeps.append)
 
-    assert result == SAMPLE_DEPARTURES
+    assert [d.flight_number for d in result] == ["LO123", "LO456"]
     assert route.call_count == 2
     assert sleeps == [1.0]
 
@@ -77,7 +92,7 @@ def test_fetch_departures_retries_after_timeout(
     route = respx_mock.get(host=HOST, path=DEPARTURES_PATH).mock(
         side_effect=[
             httpx.ConnectTimeout("timed out"),
-            httpx.Response(200, json={"departures": SAMPLE_DEPARTURES}),
+            httpx.Response(200, json=SAMPLE_PAYLOAD),
         ]
     )
     client = make_client(token="test-token")
@@ -85,7 +100,7 @@ def test_fetch_departures_retries_after_timeout(
 
     result = fetch_departures(client, "WAW", DAY, sleep=sleeps.append)
 
-    assert result == SAMPLE_DEPARTURES
+    assert [d.flight_number for d in result] == ["LO123", "LO456"]
     assert route.call_count == 2
     assert sleeps == [1.0]
 
@@ -159,3 +174,38 @@ def test_fetch_departures_translates_connection_errors(
         fetch_departures(client, "WAW", DAY, max_attempts=2, sleep=lambda _: None)
 
     assert isinstance(exc_info.value.__cause__, httpx.ConnectError)
+
+
+def test_fetch_departures_translates_non_json_payload_to_domain_error(
+    respx_mock: respx.MockRouter,
+) -> None:
+    respx_mock.get(host=HOST, path=DEPARTURES_PATH).mock(
+        return_value=httpx.Response(200, text="<html>Maintenance</html>")
+    )
+    client = make_client(token="test-token")
+
+    with pytest.raises(FlightApiError, match="Unexpected payload") as exc_info:
+        fetch_departures(client, "WAW", DAY)
+
+    assert isinstance(exc_info.value.__cause__, ValidationError)
+
+    errors = exc_info.value.__cause__.errors()
+    assert any(error["type"] == "json_invalid" for error in errors)
+
+
+def test_fetch_departures_translates_payload_without_departures_to_domain_error(
+    respx_mock: respx.MockRouter,
+) -> None:
+    respx_mock.get(host=HOST, path=DEPARTURES_PATH).mock(
+        return_value=httpx.Response(200, json={"error": "maintenance"})
+    )
+    client = make_client(token="test-token")
+    with pytest.raises(FlightApiError, match="Unexpected payload") as exc_info:
+        fetch_departures(client, "WAW", DAY)
+
+    assert isinstance(exc_info.value.__cause__, ValidationError)
+
+    errors = exc_info.value.__cause__.errors()
+    error_locations = {error["loc"] for error in errors}
+
+    assert error_locations == {("airport",), ("departures",)}
